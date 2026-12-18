@@ -953,6 +953,7 @@ function connect() {
 
 function setNet(ok) {
   const el = $("#net");
+  el.hidden = false;
   el.textContent = ok ? "на связи" : "переподключение";
   el.className = ok ? "net ok" : "net bad";
 }
@@ -1175,7 +1176,6 @@ function renderOnline() {
       `<span class="whon">${escapeHtml(p.login)}</span>`;
     w.appendChild(s);
   }
-  $("#oncnt").textContent = list.length;
 }
 
 function escapeHtml(s) {
