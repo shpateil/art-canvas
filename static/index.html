@@ -6,7 +6,7 @@
 <title>art — общий холст shpateil</title>
 <meta name="robots" content="noindex,nofollow">
 <link rel="icon" href="/static/favicon.svg">
-<link rel="stylesheet" href="/static/style.css?v=37">
+<link rel="stylesheet" href="/static/style.css?v=38">
 <script src="/static/lucide.min.js?v=1"></script>
 </head>
 <body>
@@ -41,11 +41,17 @@
       <div class="grp">
         <div class="lbl">толщина <b id="sizeval">4px</b></div>
         <input type="range" id="sz" min="1" max="24" value="4">
+        <div class="vsl" data-for="sz" role="slider" tabindex="0" aria-label="толщина">
+          <div class="vsl-tr"><div class="vsl-th"></div></div>
+        </div>
       </div>
 
       <div class="grp" id="tszgrp" hidden>
         <div class="lbl">текст <b id="textsizeval">28px</b></div>
         <input type="range" id="tsz" min="8" max="160" value="28">
+        <div class="vsl" data-for="tsz" role="slider" tabindex="0" aria-label="размер текста">
+          <div class="vsl-tr"><div class="vsl-th"></div></div>
+        </div>
       </div>
 
       <div class="sep"></div>
@@ -138,7 +144,7 @@
 
 <div class="toast" id="toast"></div>
 
-<script src="/static/app.js?v=37"></script>
+<script src="/static/app.js?v=38"></script>
 <script>lucide.createIcons();</script>
 </body>
 </html>

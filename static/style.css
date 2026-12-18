@@ -37,7 +37,7 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
 input{font:inherit}
 
 /* ── каркас ─────────────────────────────────────────────────────────────── */
-.wrap{display:flex;flex-direction:column;height:100dvh;height:100vh}
+.wrap{display:flex;flex-direction:column;height:100vh;height:100dvh}
 
 .hd{
   display:flex;align-items:center;gap:8px;
@@ -111,20 +111,21 @@ input{font:inherit}
 .lbl{font-size:10px;color:var(--mut);display:flex;flex-direction:column;align-items:center;gap:1px;line-height:1.1}
 .lbl b{color:var(--tx);font-family:"JetBrains Mono",ui-monospace,monospace;font-weight:600;font-size:11px}
 
-/* толщина — вертикальный ползунок в рейке */
-input[type=range]{
-  -webkit-appearance:none;appearance:none;
-  width:100%;height:110px;min-height:48px;flex:0 1 110px;background:transparent;outline:none;cursor:pointer;
-  writing-mode:vertical-lr;direction:rtl;
+/* толщина — свой вертикальный ползунок (.vsl), нативный range на телефоне
+   ставил бегунок на 3px правее дорожки. input[type=range] остаётся скрытым
+   хранилищем значения, чтобы не менять логику */
+input[type=range]{display:none}
+.vsl{
+  width:44px;height:110px;flex:0 0 110px;display:flex;align-items:center;justify-content:center;
+  touch-action:none;cursor:pointer;outline:none;
 }
-input[type=range]::-webkit-slider-runnable-track{width:4px;background:var(--ln2);border-radius:999px}
-input[type=range]::-moz-range-track{width:4px;background:var(--ln2);border-radius:999px}
-input[type=range]::-webkit-slider-thumb{
-  -webkit-appearance:none;width:18px;height:18px;border-radius:50%;
-  background:var(--ac);border:2px solid var(--bg);cursor:pointer;
+.vsl:focus-visible .vsl-tr{box-shadow:0 0 0 2px var(--ac-line)}
+.vsl-tr{position:relative;width:4px;height:100%;border-radius:999px;background:var(--ln2)}
+.vsl-th{
+  position:absolute;left:50%;top:100%;width:18px;height:18px;border-radius:50%;
+  background:var(--ac);border:2px solid var(--bg);transform:translate(-50%,-50%);
+  pointer-events:none;
 }
-input[type=range]::-moz-range-thumb{width:16px;height:16px;border-radius:50%;background:var(--ac);border:2px solid var(--bg)}
-input[type=range]:focus-visible{outline:2px solid var(--ac-line);outline-offset:3px}
 
 .colorbtn{
   width:46px;height:46px;display:grid;place-items:center;flex:0 0 46px;
@@ -308,7 +309,8 @@ input[type=range]:focus-visible{outline:2px solid var(--ac-line);outline-offset:
   .tool{width:42px;height:42px;flex-basis:42px}
   .colorbtn,.toggle{width:42px;height:42px;flex-basis:42px}
   .colorbtn b{width:20px;height:20px}
-  input[type=range]{height:76px;flex-basis:76px}
+  input[type=range]{display:none}
+  .vsl{height:76px;flex-basis:76px}
   .online{display:none}
   .me{max-width:96px}
   .brand .mut{display:none}
@@ -334,7 +336,8 @@ input[type=range]:focus-visible{outline:2px solid var(--ac-line);outline-offset:
   .colorbtn b{width:18px;height:18px}
   .sep{margin:1px 0}
   .lbl{font-size:9px}
-  input[type=range]{height:52px;flex-basis:52px}
+  input[type=range]{display:none}
+  .vsl{height:52px;flex-basis:52px}
   .mini{right:8px;bottom:calc(8px + env(safe-area-inset-bottom))}
   .zoombar{left:8px;bottom:calc(8px + env(safe-area-inset-bottom))}
 }
