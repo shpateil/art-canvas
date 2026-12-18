@@ -10,7 +10,7 @@
 // Панорама и зум просто блитят готовую картинку с трансформом, поэтому мышь не
 // лагает даже на тысяче штрихов.
 
-const WORLD = { w: 4000, h: 2800 };
+const WORLD = { w: 6000, h: 4200 };
 // ширина миникарты. на узком экране ужимается, иначе она закрывает
 // почти половину холста вместе с панелью инструментов
 function miniWidth() {
@@ -19,15 +19,17 @@ function miniWidth() {
   return 260;
 }
 const MINI_H = Math.round((360 * WORLD.h) / WORLD.w);
+// фон мира: им же закрашивает ластик, чтобы он не пробивал подложку
+const WORLD_BG = "#111116";
 const ZOOM_MAX = 8;
 // минимальный зум не фиксирован: ниже предела, при котором весь холст
 // помещается в окно, отдалять бессмысленно — и именно там ломалось.
 // при k меньше этого окно шире мира, clampView центрирует камеру,
 // и она перестаёт двигаться вообще.
 function minZoom() {
-  // нижняя граница — весь холст целиком в окне, с небольшим полем по краям
-  const fit = Math.min(W / WORLD.w, H / WORLD.h);
-  return Math.min(ZOOM_MAX, Math.max(0.02, fit * 0.92));
+  // мир всегда закрывает экран целиком: отдалить до «весь холст в окне» нельзя,
+  // иначе камера упирается в центровку и панорама перестаёт работать
+  return Math.min(ZOOM_MAX, Math.max(0.05, Math.max(W / WORLD.w, H / WORLD.h)));
 }
 
 const PALETTE = ["#ff2e9a", "#7c5cff", "#22d3ee", "#34d399", "#fbbf24", "#fb7185",
@@ -135,12 +137,12 @@ function zoomStep(f, ax, ay) {
 // верхнем углу (V.x = V.y = 0), и первые же движения вправо/вверх упирались
 // в границу мира — выглядело как «камера не едет».
 function startView() {
-  // старт — весь холст целиком по центру
-  V.k = minZoom();
+  V.k = Math.max(1, minZoom());
   centerOn(WORLD.w / 2, WORLD.h / 2);
 }
 
 function fitView() {
+  // минимальный зум: мир заполняет экран, но целиком не вписывается
   V.k = minZoom();
   centerOn(WORLD.w / 2, WORLD.h / 2);
 }
@@ -206,7 +208,8 @@ function resize() {
 // должно было быть 20 всегда.
 //
 // Поэтому здесь НЕ делим на зум. size — это мировые пиксели холста.
-const THICK_MAX = 40;
+const THICK_MAX = 24;
+const ERASER_MAX = 48;
 
 // функция оставлена по инерции: вызывающие места читались как «ширина».
 // теперь она ничего не делит, потому что толщина не зависит от зума.
@@ -272,15 +275,16 @@ function strokeOn(g, o) {
   g.stroke();
 }
 
-// ластик = кисть с destination-out, рисуется полилинией по pts
+// ластик закрашивает цветом подложки мира: destination-out вырезал бы дыру
+// прямо до прозрачности, и под холстом просвечивал бы фон страницы
 function eraseOn(g, o) {
   const p = o.pts;
   if (!p || !p.length) return;
   const w = widthOf(g, o.size);
   g.save();
-  g.globalCompositeOperation = "destination-out";
-  g.strokeStyle = "#000";
-  g.fillStyle = "#000";
+  g.globalCompositeOperation = "source-over";
+  g.strokeStyle = WORLD_BG;
+  g.fillStyle = WORLD_BG;
   g.lineWidth = w;
   g.lineCap = "round";
   g.lineJoin = "round";
@@ -319,8 +323,8 @@ let live = null;
 // теперь живой штрих держит не больше CHUNK_PTS точек, каждый кусок сразу
 // улетает и попадает в S.ops, а следующий кусок начинается с хвоста
 // предыдущего (OVERLAP точек), поэтому стык остаётся гладким.
-const CHUNK_PTS = 300;
-const CHUNK_OVERLAP = 3;
+const CHUNK_PTS = 240;
+const CHUNK_OVERLAP = 8;
 
 // ЭКРАННЫЙ БУФЕР.
 //
@@ -353,7 +357,7 @@ function rebuildScreen() {
   sctx.clearRect(0, 0, sbuf.width, sbuf.height);
   sctx.setTransform(dpr * V.k, 0, 0, dpr * V.k, dpr * V.x, dpr * V.y);
   // подложка мира: чуть светлее сцены, иначе границу холста не видно
-  sctx.fillStyle = "#111116";
+  sctx.fillStyle = WORLD_BG;
   sctx.fillRect(0, 0, WORLD.w, WORLD.h);
   for (const o of S.ops) drawOp(sctx, o);
 }
@@ -713,7 +717,7 @@ cv.addEventListener("pointerdown", (e) => {
     op: S.tool === "eraser" ? "erase" : "stroke",
     pts: [[wx, wy]],
     color: S.color,
-    size: S.tool === "eraser" ? Math.min(THICK_MAX, S.size * 2) : S.size,
+    size: S.tool === "eraser" ? Math.min(ERASER_MAX, S.size * 2) : S.size,
     grp: newCid(),
   });
 });
@@ -1123,13 +1127,35 @@ function buildTools() {
   if (window.lucide) lucide.createIcons();
 }
 
+function dropLocalGroup(grp) {
+  S.ops = S.ops.filter((x) => x.grp !== grp);
+  for (let i = PENDING.length - 1; i >= 0; i--) {
+    if (PENDING[i].grp === grp) PENDING.splice(i, 1);
+  }
+  mbufDirty = true;
+  present();
+}
+
 async function doUndo() {
   if (!S.user) return openGate();
   const r = await fetch("/api/undo", { method: "POST", credentials: "same-origin" });
-  if (!r.ok) {
+  if (r.ok) {
     const d = await r.json().catch(() => ({}));
-    toast(d.error || "нечего отменять");
+    if (d.grp) dropLocalGroup(d.grp);
+    else if (d.id != null) {
+      S.ops = S.ops.filter((x) => x.id !== d.id);
+      mbufDirty = true;
+      present();
+    }
+    return;
   }
+  // сервер про этот жест ещё не знает (он в очереди отправки) — снимаем локально
+  if (PENDING.length) {
+    dropLocalGroup(PENDING[PENDING.length - 1].grp);
+    return;
+  }
+  const d = await r.json().catch(() => ({}));
+  toast(d.error || "нечего отменять");
 }
 
 function renderOnline() {
