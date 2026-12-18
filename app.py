@@ -22,7 +22,10 @@ import json
 import os
 import random
 import re
+import secrets
 import sqlite3
+import threading
+from urllib.parse import urlparse
 import string
 import time
 from pathlib import Path
@@ -54,6 +57,42 @@ COLORS = ["#ff2e9a", "#7c5cff", "#22d3ee", "#34d399", "#fbbf24", "#fb7185",
 app = Flask(__name__, static_folder=None)
 app.config["MAX_CONTENT_LENGTH"] = BODY_MAX
 sock = Sock(app)
+
+# за обратным прокси nginx (TLS терминируется там) схема приходит в X-Forwarded-Proto
+def _is_https():
+    return request.headers.get("X-Forwarded-Proto", "").split(",")[0].strip() == "https" or request.is_secure
+
+
+# простой лимит частоты попыток входа/регистрации: не больше 12 в минуту с адреса.
+# без него регистрация и подбор пароля упираются только в nginx-троттлинг, а его
+# может не быть на другом хостинге.
+_RL = {}
+_RL_LOCK = threading.Lock()
+_RL_MAX = 12
+_RL_WIN = 60
+
+
+def _rate_ok(key):
+    now = time.time()
+    with _RL_LOCK:
+        hits = [t for t in _RL.get(key, []) if now - t < _RL_WIN]
+        if len(hits) >= _RL_MAX:
+            _RL[key] = hits
+            return False
+        hits.append(now)
+        _RL[key] = hits
+        if len(_RL) > 5000:
+            for k in list(_RL):
+                if not _RL[k] or now - _RL[k][-1] > _RL_WIN * 5:
+                    _RL.pop(k, None)
+    return True
+
+
+def _client_ip():
+    xff = request.headers.get("X-Forwarded-For", "")
+    if xff:
+        return xff.split(",")[0].strip()
+    return request.remote_addr or "?"
 
 
 @app.errorhandler(413)
@@ -108,6 +147,11 @@ def init_db():
         create index if not exists ops_id on ops(id);
         """
     )
+    # grp — идентификатор жеста: длинный штрих режется на куски и они
+    # приходят отдельными операциями. по grp отмена убирает весь жест.
+    cols = [r[1] for r in d.execute("pragma table_info(ops)").fetchall()]
+    if "grp" not in cols:
+        d.execute("alter table ops add column grp text")
     d.commit()
     if ADMIN_PASS:
         row = d.execute("select id from users where login=?", (ADMIN_LOGIN,)).fetchone()
@@ -124,7 +168,7 @@ def init_db():
 # ── пароли ──────────────────────────────────────────────────────────────────
 
 def mksalt():
-    return "".join(random.choice(string.hexdigits.lower()) for _ in range(16))
+    return secrets.token_hex(8)
 
 
 def hashpass(pw, salt):
@@ -167,7 +211,7 @@ def login_user(login, pw):
         ok = check(pw, row["phash"], row["salt"])
     if not ok:
         return None
-    tok = "".join(random.choice(string.hexdigits) for _ in range(48))
+    tok = secrets.token_hex(24)
     d.execute("insert into sessions(token,user_id,created_at) values(?,?,?)",
               (tok, row["id"], int(time.time())))
     d.commit()
@@ -204,6 +248,8 @@ def norm_op(op, p):
     # разбирает и не доверяет, только возвращает как есть.
     def cid(v):
         return v[:64] if isinstance(v, str) else None
+    grp = p.get("grp")
+    grp = grp[:64] if isinstance(grp, str) and grp else None
 
     if op == "stroke":
         pts = p.get("pts")
@@ -220,7 +266,7 @@ def norm_op(op, p):
             return None
         return {"op": op, "pts": clean, "color": col(p.get("color")),
                 "size": max(1.0, min(100.0, num(p.get("size")) or 4.0)),
-                "cid": cid(p.get("cid"))}
+                "cid": cid(p.get("cid")), "grp": grp}
 
     if op == "text":
         x, y = num(p.get("x")), num(p.get("y"))
@@ -229,7 +275,7 @@ def norm_op(op, p):
             return None
         return {"op": op, "x": x, "y": y, "text": t, "color": col(p.get("color")),
                 "size": max(6.0, min(160.0, num(p.get("size")) or 24.0)),
-                "cid": cid(p.get("cid"))}
+                "cid": cid(p.get("cid")), "grp": grp}
 
     if op == "erase":
         # ластик = кисть со стиранием, поэтому несёт те же pts, что и штрих.
@@ -247,7 +293,7 @@ def norm_op(op, p):
             return None
         return {"op": op, "pts": clean,
                 "size": max(1.0, min(400.0, num(p.get("size")) or 40.0)),
-                "cid": cid(p.get("cid"))}
+                "cid": cid(p.get("cid")), "grp": grp}
 
     if op == "clear":
         return {"op": op}
@@ -288,30 +334,35 @@ def online_users():
     """кто сейчас на холсте: клиенты шлют presence, держим в памяти процесса."""
     seen = {}
     now = time.time()
-    for uid, info in PRESENCE.items():
-        if now - info["seen"] < 40:
-            seen[uid] = info
-    for uid in list(PRESENCE):
-        if now - PRESENCE[uid]["seen"] >= 40:
-            del PRESENCE[uid]
+    with PRESENCE_LOCK:
+        for uid, info in list(PRESENCE.items()):
+            if now - info["seen"] < 40:
+                seen[uid] = dict(info)
+            else:
+                PRESENCE.pop(uid, None)
     return list(seen.values())
 
 
 PRESENCE = {}
+# gunicorn тут с threads=16, PRESENCE/CLIENTS трогаются из разных потоков
+PRESENCE_LOCK = threading.Lock()
+CLIENTS_LOCK = threading.Lock()
 
 
 def broadcast(msg, skip=None):
     data = json.dumps(msg, ensure_ascii=False)
     dead = []
-    for c in list(CLIENTS):
-        if c is skip:
-            continue
+    with CLIENTS_LOCK:
+        targets = [c for c in CLIENTS if c is not skip]
+    for c in targets:
         try:
             c.send(data)
         except Exception:
             dead.append(c)
-    for c in dead:
-        CLIENTS.discard(c)
+    if dead:
+        with CLIENTS_LOCK:
+            for c in dead:
+                CLIENTS.discard(c)
 
 
 CLIENTS = set()
@@ -323,15 +374,18 @@ CLIENTS_BY_UID = {}
 
 def drop_clients(uid, why):
     """разорвать все websocket-соединения пользователя (бан, разлогин)."""
-    for c in list(CLIENTS_BY_UID.get(uid, ())):
+    with CLIENTS_LOCK:
+        conns = list(CLIENTS_BY_UID.get(uid, ()))
+        CLIENTS_BY_UID.pop(uid, None)
+    for c in conns:
         try:
             c.send(json.dumps({"t": "err", "error": why}, ensure_ascii=False))
             c.close()
         except Exception:
             # сокет уже мёртв, чистить будем в его собственном finally
             pass
-        CLIENTS.discard(c)
-    CLIENTS_BY_UID.pop(uid, None)
+        with CLIENTS_LOCK:
+            CLIENTS.discard(c)
 
 
 # ── страницы ────────────────────────────────────────────────────────────────
@@ -357,6 +411,8 @@ def me():
 
 @app.post("/api/register")
 def register():
+    if not _rate_ok("reg:" + _client_ip()):
+        return jsonify({"error": "слишком часто, попробуй через минуту"}), 429
     j = request.get_json(silent=True) or {}
     login = str(j.get("login", "")).strip()
     pw = str(j.get("password", ""))
@@ -379,12 +435,14 @@ def register():
     tok, row = login_user(login, pw)
     resp = jsonify({"ok": True, "user": {"login": row["login"], "role": row["role"],
                                          "color": row["color"], "id": row["id"]}})
-    resp.set_cookie(COOKIE, tok, httponly=True, samesite="Lax", max_age=TTL)
+    resp.set_cookie(COOKIE, tok, httponly=True, samesite="Lax", secure=_is_https(), max_age=TTL)
     return resp
 
 
 @app.post("/api/login")
 def do_login():
+    if not _rate_ok("log:" + _client_ip()):
+        return jsonify({"error": "слишком часто, попробуй через минуту"}), 429
     j = request.get_json(silent=True) or {}
     login = str(j.get("login", "")).strip()
     pw = str(j.get("password", ""))
@@ -394,7 +452,7 @@ def do_login():
     tok, row = r
     resp = jsonify({"ok": True, "user": {"login": row["login"], "role": row["role"],
                                          "color": row["color"], "id": row["id"]}})
-    resp.set_cookie(COOKIE, tok, httponly=True, samesite="Lax", max_age=TTL)
+    resp.set_cookie(COOKIE, tok, httponly=True, samesite="Lax", secure=_is_https(), max_age=TTL)
     return resp
 
 
@@ -438,8 +496,9 @@ def push_ops():
     now = int(time.time())
     ids = []
     for o in clean:
-        cur = d.execute("insert into ops(user_id,op,payload,created_at) values(?,?,?,?)",
-                        (u["id"], o["op"], json.dumps(o, ensure_ascii=False), now))
+        cur = d.execute(
+            "insert into ops(user_id,op,payload,created_at,grp) values(?,?,?,?,?)",
+            (u["id"], o["op"], json.dumps(o, ensure_ascii=False), now, o.get("grp")))
         ids.append(cur.lastrowid)
     if clear:
         d.execute("delete from ops")
@@ -465,9 +524,15 @@ def undo():
         return jsonify({"error": "нужен вход"}), 401
     d = db()
     row = d.execute(
-        "select id from ops where user_id=? order by id desc limit 1", (u["id"],)).fetchone()
+        "select id, grp from ops where user_id=? order by id desc limit 1", (u["id"],)).fetchone()
     if not row:
         return jsonify({"error": "нечего отменять"}), 400
+    if row["grp"]:
+        # длинный жест лежит несколькими кусками: отменяем его целиком
+        d.execute("delete from ops where user_id=? and grp=?", (u["id"], row["grp"]))
+        d.commit()
+        broadcast({"t": "undo", "grp": row["grp"], "by": u["login"]})
+        return jsonify({"ok": True, "grp": row["grp"]})
     d.execute("delete from ops where id=?", (row["id"],))
     d.commit()
     broadcast({"t": "undo", "id": row["id"], "by": u["login"]})
@@ -582,14 +647,15 @@ def admin_user():
         # рвём их сразу, иначе забаненный дошлёт операции до конца таймаута
         drop_clients(row["id"], "бан")
         return jsonify({"ok": True, "banned": True})
-    # unban: пароль сбрасывается на 123456, соль и хеш обязаны считаться от
-    # одной и той же соли, иначе пароль не подойдёт никогда
+    # unban: пароль сбрасывается на случайный и показывается админу один раз.
+    # раньше ставили 123456 — любой, кто знал логин, заходил после разбана.
+    newpw = secrets.token_urlsafe(9)
     salt = mksalt()
     d.execute("update users set salt=?, phash=? where id=?",
-              (salt, hashpass("123456", salt), row["id"]))
+              (salt, hashpass(newpw, salt), row["id"]))
     d.execute("delete from sessions where user_id=?", (row["id"],))
     d.commit()
-    return jsonify({"ok": True, "unbanned": True})
+    return jsonify({"ok": True, "unbanned": True, "password": newpw})
 
 
 # ── websocket ───────────────────────────────────────────────────────────────
@@ -600,6 +666,15 @@ def ws(ws):
     # только в WSGI-окружении request. Раньше здесь стояло ws.request.headers и
     # соединение падало с AttributeError на КАЖДОМ handshake.
     hdrs = request.headers
+    # проверка Origin: браузер всегда шлёт его на websocket, чужой сайт не должен
+    # открывать сокет от имени залогиненного пользователя (csrf через ws)
+    origin = hdrs.get("Origin")
+    if origin:
+        host = hdrs.get("Host", "")
+        o = urlparse(origin)
+        if o.netloc and host and o.netloc.lower() != host.lower():
+            ws.send(json.dumps({"t": "err", "error": "чужой origin"}))
+            return
     tok = None
     for part in (hdrs.get("Cookie") or "").split(";"):
         if part.strip().startswith(COOKIE + "="):
@@ -617,9 +692,11 @@ def ws(ws):
         ws.send(json.dumps({"t": "err", "error": "сессия истекла"}))
         return
     uid = u["id"]
-    PRESENCE[uid] = {"login": u["login"], "color": u["color"], "seen": time.time()}
-    CLIENTS.add(ws)
-    CLIENTS_BY_UID.setdefault(uid, set()).add(ws)
+    with PRESENCE_LOCK:
+        PRESENCE[uid] = {"login": u["login"], "color": u["color"], "seen": time.time()}
+    with CLIENTS_LOCK:
+        CLIENTS.add(ws)
+        CLIENTS_BY_UID.setdefault(uid, set()).add(ws)
     # соединение считается рабочим, пока сессия жива в базе: бан удаляет сессии,
     # поэтому проверка в цикле ловит бан без всякого второго канала
     def alive():
@@ -648,7 +725,8 @@ def ws(ws):
                 silent += 1
                 if silent >= 8:
                     break
-                PRESENCE[uid]["seen"] = time.time()
+                with PRESENCE_LOCK:
+                    PRESENCE[uid]["seen"] = time.time()
                 now = time.time()
                 if now - last_beat > 10:
                     broadcast({"t": "presence", "online": online_users()})
@@ -659,7 +737,8 @@ def ws(ws):
                 m = json.loads(raw)
             except ValueError:
                 continue
-            PRESENCE[uid]["seen"] = time.time()
+            with PRESENCE_LOCK:
+                PRESENCE[uid]["seen"] = time.time()
             if not isinstance(m, dict):
                 continue
             t = m.get("t")
@@ -669,7 +748,8 @@ def ws(ws):
                 # presence уже рассылается по своему таймеру
                 continue
             if t == "cursor":
-                PRESENCE[uid].update({"x": m.get("x"), "y": m.get("y")})
+                with PRESENCE_LOCK:
+                    PRESENCE[uid].update({"x": m.get("x"), "y": m.get("y")})
                 broadcast({"t": "cursor", "login": u["login"], "color": u["color"],
                            "x": m.get("x"), "y": m.get("y")}, skip=ws)
                 continue
@@ -689,8 +769,8 @@ def ws(ws):
                 ids = []
                 for o in clean:
                     cur = d.execute(
-                        "insert into ops(user_id,op,payload,created_at) values(?,?,?,?)",
-                        (uid, o["op"], json.dumps(o, ensure_ascii=False), now))
+                        "insert into ops(user_id,op,payload,created_at,grp) values(?,?,?,?,?)",
+                        (uid, o["op"], json.dumps(o, ensure_ascii=False), now, o.get("grp")))
                     ids.append(cur.lastrowid)
                 if clear:
                     d.execute("delete from ops")
@@ -704,22 +784,29 @@ def ws(ws):
                 broadcast({"t": "ops", "ops": saved})
                 continue
             if t == "undo":
-                row = d.execute("select id from ops where user_id=? order by id desc limit 1",
+                row = d.execute("select id, grp from ops where user_id=? order by id desc limit 1",
                                 (uid,)).fetchone()
                 if row:
-                    d.execute("delete from ops where id=?", (row["id"],))
-                    d.commit()
-                    broadcast({"t": "undo", "id": row["id"], "by": u["login"]})
+                    if row["grp"]:
+                        d.execute("delete from ops where user_id=? and grp=?", (uid, row["grp"]))
+                        d.commit()
+                        broadcast({"t": "undo", "grp": row["grp"], "by": u["login"]})
+                    else:
+                        d.execute("delete from ops where id=?", (row["id"],))
+                        d.commit()
+                        broadcast({"t": "undo", "id": row["id"], "by": u["login"]})
     except Exception:
         pass
     finally:
-        CLIENTS.discard(ws)
-        mine = CLIENTS_BY_UID.get(uid)
-        if mine is not None:
-            mine.discard(ws)
-            if not mine:
-                CLIENTS_BY_UID.pop(uid, None)
-        PRESENCE.pop(uid, None)
+        with CLIENTS_LOCK:
+            CLIENTS.discard(ws)
+            mine = CLIENTS_BY_UID.get(uid)
+            if mine is not None:
+                mine.discard(ws)
+                if not mine:
+                    CLIENTS_BY_UID.pop(uid, None)
+        with PRESENCE_LOCK:
+            PRESENCE.pop(uid, None)
         broadcast({"t": "presence", "online": online_users()})
         d.close()
 
