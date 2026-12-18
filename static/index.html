@@ -6,7 +6,7 @@
 <title>art — общий холст shpateil</title>
 <meta name="robots" content="noindex,nofollow">
 <link rel="icon" href="/static/favicon.svg">
-<link rel="stylesheet" href="/static/style.css?v=33">
+<link rel="stylesheet" href="/static/style.css?v=36">
 <script src="/static/lucide.min.js?v=1"></script>
 </head>
 <body>
@@ -21,15 +21,14 @@
       <span class="cur">$</span><b>art</b><span class="mut dot">.</span><span class="mut">shpateil</span>
     </div>
     <div class="sp"></div>
-    <span class="idn" title="на холсте"><i data-lucide="users"></i><b id="oncnt">0</b></span>
     <span id="online" class="online"></span>
     <span class="me"><b id="wdot"></b><span id="who">гость</span></span>
-    <span class="net bad" id="net">переподключение</span>
+    <span class="net bad" id="net" hidden>переподключение</span>
     <button class="ib" id="adminbtn" title="админ-панель" hidden>
       <i data-lucide="shield"></i>
     </button>
     <button class="ib" id="undo" title="отменить (ctrl+z)"><i data-lucide="undo-2"></i></button>
-    <button class="ib" id="logout" title="выйти"><i data-lucide="log-out"></i></button>
+    <button class="ib" id="logout" title="выйти" hidden><i data-lucide="log-out"></i></button>
   </header>
 
   <div class="main">
@@ -41,7 +40,7 @@
 
       <div class="grp">
         <div class="lbl">толщина <b id="sizeval">4px</b></div>
-        <input type="range" id="sz" min="1" max="40" value="4">
+        <input type="range" id="sz" min="1" max="24" value="4">
       </div>
 
       <div class="grp" id="tszgrp" hidden>
@@ -139,7 +138,7 @@
 
 <div class="toast" id="toast"></div>
 
-<script src="/static/app.js?v=34"></script>
+<script src="/static/app.js?v=36"></script>
 <script>lucide.createIcons();</script>
 </body>
 </html>
