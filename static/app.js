@@ -1032,6 +1032,66 @@ function syncColor() {
   $("#sz").value = S.size;
   $("#textsizeval").textContent = S.textSize + "px";
   $("#tsz").value = S.textSize;
+  syncSliders();
+}
+
+// свой вертикальный ползунок: нативный range в chromium на телефоне ставил
+// бегунок на 3px правее дорожки. тут позиция считается от value, поэтому
+// бегунок всегда ровно на дорожке
+function syncSliders() {
+  $$(".vsl").forEach((el) => {
+    const inp = $("#" + el.dataset.for);
+    if (!inp) return;
+    const min = Number(inp.min), max = Number(inp.max);
+    const v = Math.max(min, Math.min(max, Number(inp.value)));
+    const p = max > min ? (v - min) / (max - min) : 0;
+    // сверху max, снизу min: ползунок вертикальный и растёт вверх
+    el.querySelector(".vsl-th").style.top = (100 - p * 100) + "%";
+    el.setAttribute("aria-valuemin", min);
+    el.setAttribute("aria-valuemax", max);
+    el.setAttribute("aria-valuenow", v);
+  });
+}
+
+function bindSliders() {
+  $$(".vsl").forEach((el) => {
+    const inp = $("#" + el.dataset.for);
+    if (!inp) return;
+    const setFromY = (clientY) => {
+      const r = el.getBoundingClientRect();
+      const min = Number(inp.min), max = Number(inp.max);
+      const p = Math.max(0, Math.min(1, 1 - (clientY - r.top) / r.height));
+      const v = Math.round(min + p * (max - min));
+      if (Number(inp.value) === v) return;
+      inp.value = v;
+      inp.dispatchEvent(new Event("input", { bubbles: true }));
+    };
+    let drag = false;
+    el.addEventListener("pointerdown", (e) => {
+      e.preventDefault();
+      drag = true;
+      try { el.setPointerCapture(e.pointerId); } catch {}
+      setFromY(e.clientY);
+    });
+    el.addEventListener("pointermove", (e) => { if (drag) setFromY(e.clientY); });
+    const end = () => { drag = false; };
+    el.addEventListener("pointerup", end);
+    el.addEventListener("pointercancel", end);
+    el.addEventListener("keydown", (e) => {
+      const min = Number(inp.min), max = Number(inp.max);
+      let v = Number(inp.value);
+      if (e.key === "ArrowUp" || e.key === "ArrowRight") v += 1;
+      else if (e.key === "ArrowDown" || e.key === "ArrowLeft") v -= 1;
+      else if (e.key === "Home") v = max;
+      else if (e.key === "End") v = min;
+      else return;
+      e.preventDefault();
+      v = Math.max(min, Math.min(max, v));
+      if (Number(inp.value) === v) return;
+      inp.value = v;
+      inp.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  });
 }
 
 function pickColor(c) {
@@ -1323,6 +1383,8 @@ function toast(msg) {
 // ── запуск ──────────────────────────────────────────────────────────────────
 async function boot() {
   buildTools();
+  bindSliders();
+  syncSliders();
   resize();
   // ResizeObserver, а не только window.resize: панель инструментов на узком
   // экране сворачивается и сцена меняет ширину без события resize окна.
