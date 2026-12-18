@@ -303,19 +303,40 @@ input[type=range]:focus-visible{outline:2px solid var(--ac-line);outline-offset:
 
 /* ── телефон ────────────────────────────────────────────────────────────── */
 @media(max-width:700px){
-  :root{--rail:58px}
-  .tools{padding:8px 6px;gap:7px}
-  .tool{width:44px;height:44px;flex-basis:44px}
-  .colorbtn,.toggle{width:44px;height:44px;flex-basis:44px}
-  input[type=range]{height:88px}
+  :root{--rail:54px}
+  .tools{padding:8px 5px;gap:6px}
+  .tool{width:42px;height:42px;flex-basis:42px}
+  .colorbtn,.toggle{width:42px;height:42px;flex-basis:42px}
+  .colorbtn b{width:20px;height:20px}
+  input[type=range]{height:76px;flex-basis:76px}
   .online{display:none}
-  .me span{display:none}
+  .me{max-width:96px}
   .brand .mut{display:none}
   .hd{gap:6px;padding-left:10px;padding-right:10px}
   .net{display:none}
   .mini{right:8px;bottom:calc(8px + env(safe-area-inset-bottom))}
   .zoombar{left:8px;bottom:calc(8px + env(safe-area-inset-bottom))}
   .zval{min-width:34px}
+  .zoombar .ib{width:28px;height:28px;flex-basis:28px}
+}
+
+/* низкий экран (ландшафт телефона, адресная строка браузера): рейка должна
+   влезать целиком, иначе нижние кнопки уходят за экран */
+@media(max-height:560px){
+  :root{--hd:44px}
+  .hd{padding:5px 10px}
+  .ib{width:32px;height:32px;flex-basis:32px}
+  .ib svg,.ib i{width:15px;height:15px}
+  .tools{padding:6px 4px;gap:5px}
+  .tool{width:36px;height:36px;flex-basis:36px}
+  .tool svg,.tool i{width:17px;height:17px}
+  .colorbtn,.toggle{width:36px;height:36px;flex-basis:36px}
+  .colorbtn b{width:18px;height:18px}
+  .sep{margin:1px 0}
+  .lbl{font-size:9px}
+  input[type=range]{height:52px;flex-basis:52px}
+  .mini{right:8px;bottom:calc(8px + env(safe-area-inset-bottom))}
+  .zoombar{left:8px;bottom:calc(8px + env(safe-area-inset-bottom))}
 }
 @media(hover:none){
   .tool:hover{color:var(--mut);border-color:var(--ln)}
