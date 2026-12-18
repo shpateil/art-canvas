@@ -6,7 +6,7 @@
 <title>art — общий холст shpateil</title>
 <meta name="robots" content="noindex,nofollow">
 <link rel="icon" href="/static/favicon.svg">
-<link rel="stylesheet" href="/static/style.css?v=31">
+<link rel="stylesheet" href="/static/style.css?v=33">
 <script src="/static/lucide.min.js?v=1"></script>
 </head>
 <body>
@@ -14,17 +14,17 @@
 <div class="wrap">
 
   <header class="hd">
-    <button class="ib" id="sideToggle" title="свернуть панель (alt+b)">
+    <button class="ib" id="sideToggle" title="панель (alt+b)">
       <i data-lucide="panel-left"></i>
     </button>
     <div class="brand">
       <span class="cur">$</span><b>art</b><span class="mut dot">.</span><span class="mut">shpateil</span>
     </div>
     <div class="sp"></div>
-    <div class="stat">
-      <span class="idn"><i data-lucide="users"></i><b id="oncnt">0</b></span>
-      <span class="net bad" id="net">переподключение</span>
-    </div>
+    <span class="idn" title="на холсте"><i data-lucide="users"></i><b id="oncnt">0</b></span>
+    <span id="online" class="online"></span>
+    <span class="me"><b id="wdot"></b><span id="who">гость</span></span>
+    <span class="net bad" id="net">переподключение</span>
     <button class="ib" id="adminbtn" title="админ-панель" hidden>
       <i data-lucide="shield"></i>
     </button>
@@ -32,19 +32,12 @@
     <button class="ib" id="logout" title="выйти"><i data-lucide="log-out"></i></button>
   </header>
 
-  <div class="bar">
-    <div class="who-row">
-      <b id="wdot"></b>
-      <span id="who">гость</span>
-      <span class="mut">сейчас на холсте:</span>
-      <span id="online" class="online"></span>
-    </div>
-  </div>
-
   <div class="main">
 
     <aside class="tools" id="tools">
       <div id="toolsGrid" class="toolgrid"></div>
+
+      <div class="sep"></div>
 
       <div class="grp">
         <div class="lbl">толщина <b id="sizeval">4px</b></div>
@@ -52,37 +45,33 @@
       </div>
 
       <div class="grp" id="tszgrp" hidden>
-        <div class="lbl">размер текста <b id="textsizeval">28px</b></div>
+        <div class="lbl">текст <b id="textsizeval">28px</b></div>
         <input type="range" id="tsz" min="8" max="160" value="28">
       </div>
 
-      <div class="grp">
-        <button class="colorbtn" id="colorBtn" title="палитра">
-          <b id="colorDot"></b>
-          <span>палитра</span>
-          <i data-lucide="pipette"></i>
-        </button>
-      </div>
+      <div class="sep"></div>
 
-      <div class="grp opt">
-        <button class="toggle" id="smoothBtn" aria-pressed="true">
-          <i data-lucide="spline"></i><span>сглаживание</span>
-        </button>
-      </div>
+      <button class="colorbtn" id="colorBtn" title="палитра">
+        <b id="colorDot"></b>
+      </button>
+
+      <button class="toggle" id="smoothBtn" aria-pressed="true" title="сглаживание">
+        <i data-lucide="spline"></i>
+      </button>
     </aside>
 
     <div class="stage">
       <canvas id="cv"></canvas>
 
-      <!-- уменьшенный весь холст с рамкой текущего обзора -->
-      <div class="mini" id="mini" title="клик и протягивание переносят обзор">
-        <canvas id="mcv"></canvas>
-      </div>
-
-      <!-- масштаб -->
       <div class="zoombar">
         <button class="ib" id="zout" title="отдалить"><i data-lucide="zoom-out"></i></button>
+        <span class="zval" id="zval">100%</span>
         <button class="ib" id="zin" title="приблизить"><i data-lucide="zoom-in"></i></button>
+        <button class="ib" id="zfit" title="весь холст (ctrl+0)"><i data-lucide="scan"></i></button>
+      </div>
+
+      <div class="mini" id="mini" title="клик и протягивание переносят обзор">
+        <canvas id="mcv"></canvas>
       </div>
     </div>
 
@@ -103,20 +92,16 @@
       <div class="swrow" id="recentRow"></div>
     </div>
 
-    <!-- нативный выбор цвета. ВАЖНО: input[type=color] нельзя вкладывать
-         в button — браузер даёт ему размер 0x0 и клик перехватывает кнопка.
-         На led-сайте он стоит отдельным элементом, здесь так же. -->
+    <div class="swrow big" id="swatches"></div>
+
     <div class="native">
       <input type="color" id="nativeColor" aria-label="выбрать любой цвет">
-      <div class="natxt"><b>любой цвет</b><span>окно с ползунком и пипеткой</span></div>
+      <div class="natxt"><b>любой цвет</b><span>ползунок и пипетка</span></div>
     </div>
-
-    <div class="lbl">палитра</div>
-    <div class="swrow big" id="swatches"></div>
 
     <div class="hexrow">
       <input id="hexInput" placeholder="#ff2e9a" spellcheck="false" maxlength="7">
-      <button class="btn" id="hexOk">применить</button>
+      <button class="btn" id="hexOk">ок</button>
     </div>
     <div class="err" id="hexErr"></div>
   </div>
@@ -154,7 +139,7 @@
 
 <div class="toast" id="toast"></div>
 
-<script src="/static/app.js?v=31"></script>
+<script src="/static/app.js?v=33"></script>
 <script>lucide.createIcons();</script>
 </body>
 </html>

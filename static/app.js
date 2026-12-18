@@ -10,13 +10,13 @@
 // Панорама и зум просто блитят готовую картинку с трансформом, поэтому мышь не
 // лагает даже на тысяче штрихов.
 
-const WORLD = { w: 2400, h: 1600 };
+const WORLD = { w: 4000, h: 2800 };
 // ширина миникарты. на узком экране ужимается, иначе она закрывает
 // почти половину холста вместе с панелью инструментов
 function miniWidth() {
-  if (W < 560) return 132;
-  if (W < 900) return 220;
-  return 360;
+  if (W < 560) return 120;
+  if (W < 900) return 190;
+  return 260;
 }
 const MINI_H = Math.round((360 * WORLD.h) / WORLD.w);
 const ZOOM_MAX = 8;
@@ -25,7 +25,9 @@ const ZOOM_MAX = 8;
 // при k меньше этого окно шире мира, clampView центрирует камеру,
 // и она перестаёт двигаться вообще.
 function minZoom() {
-  return Math.min(ZOOM_MAX, Math.max(W / WORLD.w, H / WORLD.h));
+  // нижняя граница — весь холст целиком в окне, с небольшим полем по краям
+  const fit = Math.min(W / WORLD.w, H / WORLD.h);
+  return Math.min(ZOOM_MAX, Math.max(0.02, fit * 0.92));
 }
 
 const PALETTE = ["#ff2e9a", "#7c5cff", "#22d3ee", "#34d399", "#fbbf24", "#fb7185",
@@ -104,6 +106,11 @@ function clampView() {
   V.y = loY > 0 ? loY / 2 : Math.min(0, Math.max(loY, V.y));
 }
 
+function syncZoom() {
+  const el = $("#zval");
+  if (el) el.textContent = Math.round(V.k * 100) + "%";
+}
+
 function setZoom(k, ax, ay) {
   const nk = Math.max(minZoom(), Math.min(ZOOM_MAX, k));
   // держим точку под курсором на месте
@@ -116,6 +123,7 @@ function setZoom(k, ax, ay) {
   // ширина ластика на миникарте считается в мировых единицах как size/V.k,
   // поэтому при смене зума её содержимое устаревает
   mbufDirty = true;
+  syncZoom();
   present();
 }
 
@@ -127,7 +135,13 @@ function zoomStep(f, ax, ay) {
 // верхнем углу (V.x = V.y = 0), и первые же движения вправо/вверх упирались
 // в границу мира — выглядело как «камера не едет».
 function startView() {
-  V.k = Math.max(1, minZoom());
+  // старт — весь холст целиком по центру
+  V.k = minZoom();
+  centerOn(WORLD.w / 2, WORLD.h / 2);
+}
+
+function fitView() {
+  V.k = minZoom();
   centerOn(WORLD.w / 2, WORLD.h / 2);
 }
 
@@ -135,6 +149,7 @@ function centerOn(wx, wy) {
   V.x = W / 2 - wx * V.k;
   V.y = H / 2 - wy * V.k;
   clampView();
+  syncZoom();
   present();
 }
 
@@ -173,6 +188,7 @@ function resize() {
   // а зум-аут перестаёт работать — молча.
   V.k = Math.max(minZoom(), Math.min(ZOOM_MAX, V.k));
   clampView();
+  syncZoom();
   present();
 }
 
@@ -295,18 +311,16 @@ function drawOp(g, o) {
 
 let live = null;
 
-// максимум точек в одном штрихе. дальше не рвём штрих, а прореживаем его
-const MAX_PTS = 1500;
-
-// равномерно проредить точки штриха, оставив первый и последний
-function thinStroke() {
-  const p = live.pts;
-  const keep = [];
-  const step = Math.ceil(p.length / MAX_PTS);
-  for (let i = 0; i < p.length; i += step) keep.push(p[i]);
-  if (keep[keep.length - 1] !== p[p.length - 1]) keep.push(p[p.length - 1]);
-  live.pts = keep;
-}
+// длинный штрих уходит на сервер КУСКАМИ по ходу жеста, без прореживания.
+// раньше на 1500 точках thinStroke() пересэмплировал живой штрих на лету:
+// кривая каждый раз перестраивалась по новым точкам, линия на глазах
+// менялась и становилась тоньше, а на сервер всё уходило только после
+// отпускания кнопки — долгий жест мог потеряться целиком.
+// теперь живой штрих держит не больше CHUNK_PTS точек, каждый кусок сразу
+// улетает и попадает в S.ops, а следующий кусок начинается с хвоста
+// предыдущего (OVERLAP точек), поэтому стык остаётся гладким.
+const CHUNK_PTS = 300;
+const CHUNK_OVERLAP = 3;
 
 // ЭКРАННЫЙ БУФЕР.
 //
@@ -338,6 +352,9 @@ function rebuildScreen() {
   sctx.setTransform(1, 0, 0, 1, 0, 0);
   sctx.clearRect(0, 0, sbuf.width, sbuf.height);
   sctx.setTransform(dpr * V.k, 0, 0, dpr * V.k, dpr * V.x, dpr * V.y);
+  // подложка мира: чуть светлее сцены, иначе границу холста не видно
+  sctx.fillStyle = "#111116";
+  sctx.fillRect(0, 0, WORLD.w, WORLD.h);
   for (const o of S.ops) drawOp(sctx, o);
 }
 
@@ -350,7 +367,7 @@ function present() {
   ctx.save();
   ctx.setTransform(dpr * V.k, 0, 0, dpr * V.k, dpr * V.x, dpr * V.y);
   // рамка мира, чтобы границы холста было видно
-  ctx.strokeStyle = "rgba(255,255,255,.12)";
+  ctx.strokeStyle = "rgba(255,255,255,.26)";
   ctx.lineWidth = 1 / V.k;
   ctx.strokeRect(0, 0, WORLD.w, WORLD.h);
   if (live) drawOp(ctx, live);
@@ -462,11 +479,15 @@ function drawMini() {
   mctx.beginPath();
   mctx.rect(ox, oy, WORLD.w * s, WORLD.h * s);
   mctx.clip();
-  mctx.fillStyle = "rgba(255,46,154,.12)";
-  mctx.fillRect(vx, vy, vw, vh);
-  mctx.strokeStyle = "#ff2e9a";
-  mctx.lineWidth = 2 * dpr;
-  mctx.strokeRect(vx, vy, vw, vh);
+  // когда в кадре весь мир, рамка совпадает с границей карты — не рисуем,
+  // иначе вся карта заливается розовым и выглядит как бордовая накладка
+  if (vw < WORLD.w * s - 1 || vh < WORLD.h * s - 1) {
+    mctx.fillStyle = "rgba(255,46,154,.12)";
+    mctx.fillRect(vx, vy, vw, vh);
+    mctx.strokeStyle = "#ff2e9a";
+    mctx.lineWidth = 2 * dpr;
+    mctx.strokeRect(vx, vy, vw, vh);
+  }
   mctx.restore();
 }
 
@@ -560,20 +581,50 @@ function newCid() {
   return (S.user ? S.user.login : "anon") + ":" + Date.now().toString(36) + ":" + cidSeq;
 }
 
+// отправить накопленные точки живым куском. живой штрих при этом не
+// закрывается: он продолжается со следующей точки, а в новый кусок
+// забирает хвост предыдущего, чтобы сплайн не рвался на стыке.
+function flushChunk() {
+  if (!live || !live.pts || !live.pts.length) return;
+  const pts = live.pts;
+  const o = {
+    op: live.op,
+    color: live.color,
+    size: live.size,
+    pts: pts.slice(),
+    grp: live.grp,
+    cid: newCid(),
+  };
+  S.ops.push(o);
+  PENDING.push(o);
+  mbufDirty = true;
+  send({ t: "ops", ops: [o] });
+  live._flushed = true;
+  // живой штрих продолжается с хвоста отправленного куска: стык гладкий,
+  // сплайн на границе кусков не ломается
+  live.pts = live.pts.length > CHUNK_OVERLAP ? live.pts.slice(-CHUNK_OVERLAP) : [];
+  present();
+}
+
 function commit() {
   if (!live || live._sent) return;
   live._sent = true;
   const o = live;
+  if (o.op === "text") {
+    // текст — отдельная операция без точек и без кусков
+    o.cid = newCid();
+    S.ops.push(o);
+    PENDING.push(o);
+    mbufDirty = true;
+    live = null;
+    present();
+    send({ t: "ops", ops: [o] });
+    return;
+  }
+  // если куски уже улетали, а новых точек нет — хвост дублировать не надо
+  if (!(o._flushed && o.pts.length <= CHUNK_OVERLAP)) flushChunk();
   live = null;
-  // local больше не нужен: он был булевым полем, а отмена сравнивала его с
-  // числовым серверным id, из-за чего сравнение всегда было истинно и
-  // неподтверждённый штрис не удалялся. Сверка идёт по cid.
-  o.cid = newCid();
-  S.ops.push(o);
-  PENDING.push(o);
-  mbufDirty = true;
   present();
-  send({ t: "ops", ops: [o] });
 }
 
 // эхо сервера: если cid совпал с нашей неотправленной операцией — это наше
@@ -663,6 +714,7 @@ cv.addEventListener("pointerdown", (e) => {
     pts: [[wx, wy]],
     color: S.color,
     size: S.tool === "eraser" ? Math.min(THICK_MAX, S.size * 2) : S.size,
+    grp: newCid(),
   });
 });
 
@@ -715,13 +767,13 @@ cv.addEventListener("pointermove", (e) => {
       live.pts.push([last[0] + (dx * i) / n, last[1] + (dy * i) / n]);
     }
   }
-  // Раньше здесь стояло «если точек больше 4000 — commit()». Это рвало штрих
-  // на середине жеста: commit обнулял live, но drawing оставалась true, и
-  // последующие pointermove уже ничего не рисовали — штрих обрывался молча.
-  // Вместо обрыва прореживаем: шаг между точками растёт, кривая визуально
-  // та же, но память и json не растут бесконечно.
-  if (live.pts.length > MAX_PTS) thinStroke();
-  present();
+  // длинный жест не обрываем и не прореживаем: отправляем кусок, а живой
+  // штрих продолжается с его хвоста (см. flushChunk)
+  if (live.pts.length >= CHUNK_PTS) {
+    flushChunk();
+  } else {
+    present();
+  }
 });
 
 const finish = () => {
@@ -866,10 +918,18 @@ function connect() {
       // сравнение всегда истинно и ничего не удаляло. Теперь сверяем cid:
       // неподтверждённый штрис серверного id ещё не знает, и удалять его
       // нужно по токену.
-      S.ops = S.ops.filter((x) => x.id !== m.id && x.cid !== m.cid);
-      if (m.cid != null) {
-        const p = PENDING.findIndex((x) => x.cid === m.cid);
-        if (p >= 0) PENDING.splice(p, 1);
+      if (m.grp) {
+        // отмена жеста: он лежит несколькими кусками с одним grp
+        S.ops = S.ops.filter((x) => x.grp !== m.grp);
+        for (let i = PENDING.length - 1; i >= 0; i--) {
+          if (PENDING[i].grp === m.grp) PENDING.splice(i, 1);
+        }
+      } else {
+        S.ops = S.ops.filter((x) => x.id !== m.id && x.cid !== m.cid);
+        if (m.cid != null) {
+          const p = PENDING.findIndex((x) => x.cid === m.cid);
+          if (p >= 0) PENDING.splice(p, 1);
+        }
       }
       mbufDirty = true;
       present();
@@ -928,14 +988,14 @@ function loadPrefs() {
     if (typeof p.smooth === "boolean") S.smooth = p.smooth;
     if (Array.isArray(p.recent)) S.recent = p.recent.filter(isHex).slice(0, 12);
     if (isHex(p.color)) S.color = p.color;
-    if (p.side === "collapsed") document.querySelector(".wrap").classList.add("side-collapsed");
+    if (p.rail === false) document.querySelector(".wrap").classList.add("rail-off");
   } catch {}
 }
 function savePrefs() {
   try {
-    const collapsed = document.querySelector(".wrap").classList.contains("side-collapsed");
+    const rail = !document.querySelector(".wrap").classList.contains("rail-off");
     localStorage.setItem(LS, JSON.stringify({
-      smooth: S.smooth, recent: S.recent, color: S.color, side: collapsed ? "collapsed" : "open",
+      smooth: S.smooth, recent: S.recent, color: S.color, rail,
     }));
   } catch {}
 }
@@ -1037,7 +1097,7 @@ function togglePalette() {
 }
 
 function toggleSide() {
-  document.querySelector(".wrap").classList.toggle("side-collapsed");
+  document.querySelector(".wrap").classList.toggle("rail-off");
   savePrefs();
   resize();
 }
@@ -1075,7 +1135,8 @@ async function doUndo() {
 function renderOnline() {
   const w = $("#online");
   w.innerHTML = "";
-  const list = S.online.slice(0, 12);
+  const me = S.me && S.me.login;
+  const list = S.online.filter((p) => !me || p.login !== me).slice(0, 12);
   for (const p of list) {
     const s = document.createElement("span");
     s.className = "who";
@@ -1083,7 +1144,8 @@ function renderOnline() {
     // логин в отдельном span: text-overflow работает только на блочном
     // контейнере, а .who это inline-flex с точкой внутри — на нём самом
     // многоточие не появляется, 12 длинных логинов раздувают всю строку
-    s.innerHTML = `<b style="background:${p.color}"></b>` +
+    const pcol = /^#[0-9a-fA-F]{3,8}$/.test(p.color || "") ? p.color : "#888";
+    s.innerHTML = `<b style="background:${pcol}"></b>` +
       `<span class="whon">${escapeHtml(p.login)}</span>`;
     w.appendChild(s);
   }
@@ -1163,7 +1225,8 @@ async function loadUsers() {
     const row = document.createElement("div");
     row.className = "urow";
     const isMe = u.id === S.user?.id;
-    row.innerHTML = `<b style="background:${u.color}"></b>
+    const ucol = /^#[0-9a-fA-F]{3,8}$/.test(u.color || "") ? u.color : "#888";
+    row.innerHTML = `<b style="background:${ucol}"></b>
       <span class="ul">${escapeHtml(u.login)}${u.role === "admin" ? " <em>админ</em>" : ""}</span>
       <span class="mut">${u.ops} штр.</span>
       ${isMe ? "" : `<button class="btn-mini" data-a="wipe" data-l="${escapeHtml(u.login)}">стереть</button>`}`;
@@ -1196,11 +1259,14 @@ async function loadHistory() {
     if (h.op === "stroke") what = "штрих" + (h.pts_count ? ` (${h.pts_count} т.)` : "");
     else if (h.op === "text") what = "текст «" + h.text.slice(0, 18) + "»";
     else if (h.op === "erase") what = "стёр" + (h.pts_count ? ` (${h.pts_count} т.)` : "");
+    // what собирается из h.op/h.text и обязан экранироваться: текст пишет
+    // любой юзер, а innerHTML исполняет разметку в сессии админа
+    const safeCol = /^#[0-9a-fA-F]{3,8}$/.test(h.ucolor || "") ? h.ucolor : "#888";
     row.innerHTML = `<span class="ht">${when}</span>
-      <b style="background:${h.ucolor}"></b>
+      <b style="background:${safeCol}"></b>
       <span class="ul">${escapeHtml(h.by)}</span>
-      <span class="mut">${what}</span>
-      ${S.admin ? `<button class="btn-mini" data-id="${h.id}">убрать</button>` : ""}`;
+      <span class="mut">${escapeHtml(what)}</span>
+      ${S.admin ? `<button class="btn-mini" data-id="${Number(h.id)}">убрать</button>` : ""}`;
     w.appendChild(row);
   }
   $$("#hlist .btn-mini").forEach((b) => {
@@ -1296,6 +1362,7 @@ async function boot() {
   });
   $("#zin").onclick = () => zoomStep(1.25, W / 2, H / 2);
   $("#zout").onclick = () => zoomStep(1 / 1.25, W / 2, H / 2);
+  $("#zfit").onclick = fitView;
 
   // миникарта: клик и протягивание
   let miniDrag = false;
